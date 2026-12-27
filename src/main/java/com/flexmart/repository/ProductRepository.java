@@ -2,7 +2,7 @@ package com.flexmart.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import com.flexmart.entity.Product;
-import java.util.List;
+import java.util.*;
 
 public interface ProductRepository
         extends JpaRepository<Product, Long> {
@@ -14,4 +14,10 @@ public interface ProductRepository
     List<Product> findByActiveTrue();
 
     List<Product> findByNameContainingIgnoreCase(String name);
+    
+    Optional<Product>findByIdAndSellerId(Long productId, Long SellerId);
+    
+    List<Product> findByActiveTrueAndNameContainingIgnoreCase(String name);
+
+    List<Product> findByActiveTrueAndCategoryId(Long categoryId);
 }

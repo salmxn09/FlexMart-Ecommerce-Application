@@ -34,15 +34,24 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                .requestMatchers(
-                    HttpMethod.POST,
-                    "/api/auth/register",
-                    "/api/auth/login",
-                    "/api/sellers/register"
-                ).permitAll()
+            	    .requestMatchers(
+            	        HttpMethod.POST,
+            	        "/api/auth/register",
+            	        "/api/auth/login",
+            	        "/api/sellers/register"
+            	    ).permitAll()
 
-                .anyRequest().authenticated()
-            )
+            	    // Public product browsing
+            	    .requestMatchers(
+            	        HttpMethod.GET,
+            	        "/api/products/active",
+            	        "/api/products/search",
+            	        "/api/products/category/**",
+            	        "/api/products/*"
+            	    ).permitAll()
+
+            	    .anyRequest().authenticated()
+            	)
 
             .addFilterBefore(
                 jwtAuthenticationFilter,
