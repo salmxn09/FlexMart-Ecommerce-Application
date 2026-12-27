@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
 
-import com.flexmart.dto.RegisterRequest;
+import com.flexmart.dto.*;
 import com.flexmart.service.UserService;
 
 @RestController
@@ -18,7 +18,14 @@ public class AuthController {
     public AuthController(UserService userService) {
         this.userService = userService;
     }
+    @PostMapping("/login")
+    public ResponseEntity<AuthResponse> login(
+            @Valid @RequestBody LoginRequest request) {
 
+        AuthResponse response = userService.loginUser(request);
+
+        return ResponseEntity.ok(response);
+    }
     @PostMapping("/register")
     public ResponseEntity<String> registerCustomer(
             @Valid @RequestBody RegisterRequest request) {
