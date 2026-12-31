@@ -27,6 +27,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public JwtAuthenticationFilter(
             JwtService jwtService,
             UserRepository userRepository) {
+
         this.jwtService = jwtService;
         this.userRepository = userRepository;
     }
@@ -41,7 +42,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         final String authHeader =
                 request.getHeader("Authorization");
 
-        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+        System.out.println("\n========== JWT DEBUG ==========");
+        System.out.println("REQUEST: " + request.getMethod()
+                + " " + request.getRequestURI());
+        System.out.println("AUTH HEADER PRESENT: "
+                + (authHeader != null
+                && authHeader.startsWith("Bearer ")));
+
+        if (authHeader == null
+                || !authHeader.startsWith("Bearer ")) {
+
+            System.out.println("JWT NOT PROVIDED");
             filterChain.doFilter(request, response);
             return;
         }
@@ -49,7 +60,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7);
 
         try {
+
             String email = jwtService.extractEmail(token);
+
+            System.out.println("JWT EMAIL EXTRACTED: "
+                    + (email != null));
 
             if (email != null &&
                     SecurityContextHolder.getContext()
@@ -78,13 +93,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                     SecurityContextHolder.getContext()
                             .setAuthentication(authentication);
+
+                    System.out.println("JWT EMAIL: " + email);
+                    System.out.println("JWT AUTHORITIES: "
+                            + authorities);
+                    System.out.println(
+                            "AUTHENTICATION SET SUCCESSFULLY");
+
+                } else {
+                    System.out.println(
+                            "USER NOT FOUND, INACTIVE OR INVALID TOKEN");
                 }
             }
 
         } catch (JwtException | IllegalArgumentException ex) {
+
+            System.out.println("JWT ERROR: "
+                    + ex.getClass().getSimpleName());
+
             SecurityContextHolder.clearContext();
         }
 
         filterChain.doFilter(request, response);
+
+        System.out.println("========== JWT DEBUG END ==========\n");
     }
 }

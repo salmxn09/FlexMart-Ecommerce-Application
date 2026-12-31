@@ -1,4 +1,5 @@
 package com.flexmart.entity;
+
 import java.time.LocalDateTime;
 
 import jakarta.persistence.*;
@@ -7,7 +8,9 @@ import jakarta.persistence.*;
 @Table(
     name = "reviews",
     uniqueConstraints = {
-        @UniqueConstraint(columnNames = {"user_id", "product_id"})
+        @UniqueConstraint(
+            columnNames = {"user_id", "product_id"}
+        )
     }
 )
 public class Review {
@@ -27,32 +30,70 @@ public class Review {
     @Column(nullable = false)
     private Integer rating;
 
-    @Column(length = 1000)
+    @Column(nullable = false, length = 1000)
     private String comment;
+
+    private String status = "PENDING";
 
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    private LocalDateTime updatedAt;
+
     public Review() {}
 
-    public Long getId() { return id; }
+    public Long getId() {
+        return id;
+    }
 
-    public User getUser() { return user; }
-    public void setUser(User user) { this.user = user; }
+    public User getUser() {
+        return user;
+    }
 
-    public Product getProduct() { return product; }
+    public void setUser(User user) {
+        this.user = user;
+    }
+
+    public Product getProduct() {
+        return product;
+    }
+
     public void setProduct(Product product) {
         this.product = product;
     }
 
-    public Integer getRating() { return rating; }
+    public Integer getRating() {
+        return rating;
+    }
+
     public void setRating(Integer rating) {
         this.rating = rating;
     }
 
-    public String getComment() { return comment; }
+    public String getComment() {
+        return comment;
+    }
+
     public void setComment(String comment) {
         this.comment = comment;
     }
 
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
+    }
 }

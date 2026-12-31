@@ -24,6 +24,7 @@ public class OrderService {
     private final UserRepository userRepository;
     private final ProductRepository productRepository;
     private final PaymentService paymentService;
+    private final CouponService couponService;
 
     public OrderService(
             OrderRepository orderRepository,
@@ -33,7 +34,8 @@ public class OrderService {
             AddressRepository addressRepository,
             UserRepository userRepository,
             ProductRepository productRepository,
-            PaymentService paymentService) {
+            PaymentService paymentService,
+            CouponService couponService) {
 
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -43,6 +45,7 @@ public class OrderService {
         this.userRepository = userRepository;
         this.productRepository = productRepository;
         this.paymentService = paymentService;
+        this.couponService = couponService;
     }
 
     private User getUser(String email) {
@@ -59,7 +62,7 @@ public class OrderService {
 
         if (!order.getUser().getId().equals(userId)) {
             throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Order not found");
+                    HttpStatus.FORBIDDEN, "Access denied");
         }
 
         return order;
@@ -76,10 +79,17 @@ public class OrderService {
                         item.getQuantity(),
                         item.getPrice().multiply(
                                 BigDecimal.valueOf(item.getQuantity())),
-                        item.getProduct().getSeller().getId()))
+                        item.getProduct().getSeller().getId()
+                ))
                 .collect(Collectors.toList());
 
         Address address = order.getAddress();
+
+        String deliveryAddress =
+                address.getAddressLine() + ", "
+                + address.getCity() + ", "
+                + address.getState() + " - "
+                + address.getPincode();
 
         return new OrderResponse(
                 order.getId(),
@@ -88,14 +98,14 @@ public class OrderService {
                 order.getCreatedAt(),
                 address.getId(),
                 address.getFullName(),
-                address.getAddressLine() + ", "
-                        + address.getCity() + ", "
-                        + address.getState() + " - "
-                        + address.getPincode(),
-                items);
+                deliveryAddress,
+                order.getCouponCode(),
+                order.getDiscountAmount(),
+                items
+        );
     }
 
-    // CUSTOMER: Place order and automatically create COD payment
+    // PLACE ORDER
     @Transactional
     public OrderResponse placeOrder(
             String email, PlaceOrderRequest request) {
@@ -105,39 +115,43 @@ public class OrderService {
         Address address = addressRepository
                 .findByIdAndUserId(request.getAddressId(), user.getId())
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Address not found"));
+                        HttpStatus.NOT_FOUND,
+                        "Address not found"));
 
         Cart cart = cartRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "Cart is empty"));
+                        HttpStatus.NOT_FOUND,
+                        "Cart not found"));
 
         List<CartItem> cartItems =
                 cartItemRepository.findByCartId(cart.getId());
 
         if (cartItems.isEmpty()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Cart is empty");
+                    HttpStatus.BAD_REQUEST,
+                    "Cart is empty");
         }
 
         Order order = new Order();
         order.setUser(user);
         order.setAddress(address);
 
-        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal subtotal = BigDecimal.ZERO;
 
         for (CartItem cartItem : cartItems) {
 
             Product product = productRepository
                     .findById(cartItem.getProduct().getId())
                     .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.NOT_FOUND, "Product not found"));
+                            HttpStatus.NOT_FOUND,
+                            "Product not found"));
 
             int quantity = cartItem.getQuantity();
 
             if (!product.isActive()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        product.getName() + " is unavailable");
+                        product.getName() + " is not available");
             }
 
             if (quantity <= 0 || product.getStock() < quantity) {
@@ -146,10 +160,10 @@ public class OrderService {
                         "Insufficient stock for " + product.getName());
             }
 
-            BigDecimal subtotal = product.getPrice()
+            BigDecimal itemSubtotal = product.getPrice()
                     .multiply(BigDecimal.valueOf(quantity));
 
-            total = total.add(subtotal);
+            subtotal = subtotal.add(itemSubtotal);
 
             product.setStock(product.getStock() - quantity);
             productRepository.save(product);
@@ -164,22 +178,47 @@ public class OrderService {
             order.getItems().add(orderItem);
         }
 
-        order.setTotalAmount(total);
+        // APPLY COUPON
+        BigDecimal discount = BigDecimal.ZERO;
+        String couponCode = request.getCouponCode();
+
+        if (couponCode != null && !couponCode.trim().isEmpty()) {
+
+            couponCode = couponCode.trim().toUpperCase();
+
+            discount = couponService.calculateOrderDiscount(
+                    couponCode, subtotal);
+
+            order.setCouponCode(couponCode);
+        } else {
+            order.setCouponCode(null);
+        }
+
+        // FINAL AMOUNT
+        BigDecimal finalAmount = subtotal.subtract(discount);
+
+        order.setDiscountAmount(discount);
+        order.setTotalAmount(finalAmount);
         order.setOrderStatus("PLACED");
 
-        // Save order
+        // SAVE ORDER
         Order savedOrder = orderRepository.save(order);
 
-        // Automatically create COD payment
+        // CREATE COD PAYMENT USING FINAL AMOUNT
         paymentService.createCodPayment(savedOrder);
 
-        // Clear customer cart
+        // INCREASE COUPON USAGE AFTER SUCCESSFUL ORDER SAVE
+        if (couponCode != null && !couponCode.trim().isEmpty()) {
+            couponService.incrementUsage(couponCode);
+        }
+
+        // CLEAR CART
         cartItemRepository.deleteAll(cartItems);
 
         return convertToResponse(savedOrder);
     }
 
-    // CUSTOMER: View my orders
+    // CUSTOMER: MY ORDERS
     @Transactional(readOnly = true)
     public List<OrderResponse> getMyOrders(String email) {
 
@@ -192,21 +231,23 @@ public class OrderService {
                 .collect(Collectors.toList());
     }
 
-    // CUSTOMER: View order details
+    // CUSTOMER: ORDER DETAILS
     @Transactional(readOnly = true)
     public OrderResponse getOrderDetails(Long orderId, String email) {
 
         User user = getUser(email);
+
         Order order = getCustomerOrder(orderId, user.getId());
 
         return convertToResponse(order);
     }
 
-    // CUSTOMER: Cancel order
+    // CUSTOMER: CANCEL ORDER
     @Transactional
-    public void cancelOrder(Long orderId, String email) {
+    public OrderResponse cancelOrder(Long orderId, String email) {
 
         User user = getUser(email);
+
         Order order = getCustomerOrder(orderId, user.getId());
 
         if (!order.getOrderStatus().equals("PLACED")) {
@@ -218,10 +259,13 @@ public class OrderService {
         restoreStock(order);
 
         order.setOrderStatus("CANCELLED");
-        orderRepository.save(order);
+
+        Order savedOrder = orderRepository.save(order);
+
+        return convertToResponse(savedOrder);
     }
 
-    // Restore product stock
+    // RESTORE PRODUCT STOCK
     private void restoreStock(Order order) {
 
         for (OrderItem item : order.getItems()) {
@@ -235,32 +279,37 @@ public class OrderService {
         }
     }
 
-    // ADMIN: View all orders
+    // ADMIN: GET ALL ORDERS
     @Transactional(readOnly = true)
     public List<OrderResponse> getAllOrders() {
 
-        return orderRepository.findAllByOrderByCreatedAtDesc()
+        return orderRepository
+                .findAllByOrderByCreatedAtDesc()
                 .stream()
                 .map(this::convertToResponse)
                 .collect(Collectors.toList());
     }
 
-    // ADMIN: Update order status
+    // ADMIN: UPDATE ORDER STATUS
     @Transactional
     public OrderResponse updateOrderStatus(
             Long orderId, String status) {
 
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Order not found"));
+                        HttpStatus.NOT_FOUND,
+                        "Order not found"));
 
         String newStatus = status.toUpperCase();
 
-        if (!List.of("CONFIRMED", "SHIPPED",
-                "DELIVERED", "CANCELLED").contains(newStatus)) {
+        if (!newStatus.equals("CONFIRMED")
+                && !newStatus.equals("SHIPPED")
+                && !newStatus.equals("DELIVERED")
+                && !newStatus.equals("CANCELLED")) {
 
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Invalid order status");
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid order status");
         }
 
         if (order.getOrderStatus().equals("CANCELLED")
@@ -268,7 +317,7 @@ public class OrderService {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "This order cannot be updated");
+                    "Order cannot be updated");
         }
 
         if (newStatus.equals("CANCELLED")) {
@@ -276,34 +325,53 @@ public class OrderService {
         }
 
         order.setOrderStatus(newStatus);
-        orderRepository.save(order);
 
-        return convertToResponse(order);
+        Order savedOrder = orderRepository.save(order);
+
+        return convertToResponse(savedOrder);
     }
 
-    // SELLER: View seller-specific orders
+    // SELLER: GET MY ORDERS
     @Transactional(readOnly = true)
     public List<OrderResponse> getSellerOrders(String email) {
 
-        return orderRepository.findAllByOrderByCreatedAtDesc()
+        User seller = getUser(email);
+
+        return orderRepository
+                .findAllByOrderByCreatedAtDesc()
                 .stream()
-                .filter(order -> order.getItems().stream()
+                .filter(order -> order.getItems()
+                        .stream()
                         .anyMatch(item -> item.getProduct()
-                                .getSeller().getUser().getEmail()
+                                .getSeller()
+                                .getUser()
+                                .getEmail()
                                 .equals(email)))
                 .map(order -> {
 
-                    List<OrderItem> sellerItems = order.getItems()
+                    List<OrderItemResponse> sellerItems =
+                            order.getItems()
                             .stream()
                             .filter(item -> item.getProduct()
-                                    .getSeller().getUser().getEmail()
+                                    .getSeller()
+                                    .getUser()
+                                    .getEmail()
                                     .equals(email))
+                            .map(item -> new OrderItemResponse(
+                                    item.getProduct().getId(),
+                                    item.getProductName(),
+                                    item.getPrice(),
+                                    item.getQuantity(),
+                                    item.getPrice().multiply(
+                                            BigDecimal.valueOf(
+                                                    item.getQuantity())),
+                                    item.getProduct().getSeller().getId()
+                            ))
                             .collect(Collectors.toList());
 
-                    BigDecimal sellerTotal = sellerItems.stream()
-                            .map(item -> item.getPrice()
-                                    .multiply(BigDecimal.valueOf(
-                                            item.getQuantity())))
+                    BigDecimal sellerTotal = sellerItems
+                            .stream()
+                            .map(OrderItemResponse::getSubtotal)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
                     return new OrderResponse(
@@ -313,22 +381,15 @@ public class OrderService {
                             order.getCreatedAt(),
                             order.getAddress().getId(),
                             order.getAddress().getFullName(),
-                            order.getAddress().getAddressLine() + ", "
-                                    + order.getAddress().getCity() + ", "
-                                    + order.getAddress().getState() + " - "
+                            order.getAddress().getAddressLine()
+                                    + ", "
+                                    + order.getAddress().getCity()
+                                    + ", "
+                                    + order.getAddress().getState()
+                                    + " - "
                                     + order.getAddress().getPincode(),
-                            sellerItems.stream()
-                                    .map(item -> new OrderItemResponse(
-                                            item.getProduct().getId(),
-                                            item.getProductName(),
-                                            item.getPrice(),
-                                            item.getQuantity(),
-                                            item.getPrice().multiply(
-                                                    BigDecimal.valueOf(
-                                                            item.getQuantity())),
-                                            item.getProduct().getSeller()
-                                                    .getId()))
-                                    .collect(Collectors.toList()));
+                            sellerItems
+                    );
                 })
                 .collect(Collectors.toList());
     }
