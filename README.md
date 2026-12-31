@@ -89,7 +89,7 @@ Git & GitHub| Version control
 🏗️ Project Architecture
 
 The application follows a layered backend architecture:
-
+```
 FlexMart
 │
 ├── Backend
@@ -108,7 +108,7 @@ FlexMart
 └── Database
     └── PostgreSQL
         └── flexmart_db
-
+```
 🔐 Security
 
 - JWT-based authentication.
