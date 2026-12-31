@@ -1,12 +1,13 @@
 package com.flexmart.config;
 
+import jakarta.servlet.DispatcherType;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -30,32 +31,41 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
 
             .sessionManagement(session ->
-                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                session.sessionCreationPolicy(
+                    SessionCreationPolicy.STATELESS
+                )
+            )
 
             .authorizeHttpRequests(auth -> auth
 
-            	    .requestMatchers(
-            	        HttpMethod.POST,
-            	        "/api/auth/register",
-            	        "/api/auth/login",
-            	        "/api/sellers/register"
-            	    ).permitAll()
+                // Allow internal error dispatches
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 
-            	    // Public product browsing
-            	    .requestMatchers(
-            	        HttpMethod.GET,
-            	        "/api/products/active",
-            	        "/api/products/search",
-            	        "/api/products/category/**",
-            	        "/api/products/*"
-            	    ).permitAll()
+                // Public authentication APIs
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/api/auth/register",
+                    "/api/auth/login",
+                    "/api/sellers/register"
+                ).permitAll()
 
-            	    .requestMatchers(
-            	    		HttpMethod.GET, 
-            	    		"/api/reviews/product/**"
-            	    		).permitAll()
-            	    .anyRequest().authenticated()
-            	)
+                // Public product browsing
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/products/active",
+                    "/api/products/search",
+                    "/api/products/category/**",
+                    "/api/products/*"
+                ).permitAll()
+
+                // Public approved product reviews
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/reviews/product/**"
+                ).permitAll()
+
+                .anyRequest().authenticated()
+            )
 
             .addFilterBefore(
                 jwtAuthenticationFilter,
