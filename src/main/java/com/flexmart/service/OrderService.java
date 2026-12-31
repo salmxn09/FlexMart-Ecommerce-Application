@@ -1,7 +1,9 @@
 package com.flexmart.service;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
@@ -25,6 +27,7 @@ public class OrderService {
     private final ProductRepository productRepository;
     private final PaymentService paymentService;
     private final CouponService couponService;
+    private final NotificationService notificationService;
 
     public OrderService(
             OrderRepository orderRepository,
@@ -35,7 +38,8 @@ public class OrderService {
             UserRepository userRepository,
             ProductRepository productRepository,
             PaymentService paymentService,
-            CouponService couponService) {
+            CouponService couponService,
+            NotificationService notificationService) {
 
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -46,6 +50,7 @@ public class OrderService {
         this.productRepository = productRepository;
         this.paymentService = paymentService;
         this.couponService = couponService;
+        this.notificationService = notificationService;
     }
 
     private User getUser(String email) {
@@ -103,6 +108,54 @@ public class OrderService {
                 order.getDiscountAmount(),
                 items
         );
+    }
+
+    // NOTIFY CUSTOMER AND UNIQUE SELLERS
+    private void notifyOrderParties(
+            Order order, String title, String message, String type) {
+
+        notificationService.createNotification(
+                order.getUser(), title, message, type);
+
+        Set<Long> notifiedSellerIds = new HashSet<>();
+
+        for (OrderItem item : order.getItems()) {
+
+            User sellerUser = item.getProduct()
+                    .getSeller()
+                    .getUser();
+
+            if (notifiedSellerIds.add(sellerUser.getId())) {
+
+                notificationService.createNotification(
+                        sellerUser,
+                        title,
+                        message,
+                        type
+                );
+            }
+        }
+    }
+
+    // NOTIFY ALL ADMINS
+    private void notifyAdminsAboutOrder(Order order) {
+
+        userRepository.findAll().stream()
+                .filter(admin -> admin.getRoles().stream()
+                        .anyMatch(role ->
+                                "ADMIN".equals(role.getRoleName())))
+                .forEach(admin ->
+                        notificationService.createNotification(
+                                admin,
+                                "New Order Received",
+                                "Order #" + order.getId()
+                                        + " has been placed by "
+                                        + order.getUser().getName()
+                                        + ". Total amount: ₹"
+                                        + order.getTotalAmount(),
+                                "ADMIN_ALERT"
+                        )
+                );
     }
 
     // PLACE ORDER
@@ -204,16 +257,28 @@ public class OrderService {
         // SAVE ORDER
         Order savedOrder = orderRepository.save(order);
 
-        // CREATE COD PAYMENT USING FINAL AMOUNT
+        // CREATE COD PAYMENT
         paymentService.createCodPayment(savedOrder);
 
-        // INCREASE COUPON USAGE AFTER SUCCESSFUL ORDER SAVE
+        // INCREASE COUPON USAGE
         if (couponCode != null && !couponCode.trim().isEmpty()) {
             couponService.incrementUsage(couponCode);
         }
 
         // CLEAR CART
         cartItemRepository.deleteAll(cartItems);
+
+        // NOTIFY CUSTOMER AND SELLERS
+        notifyOrderParties(
+                savedOrder,
+                "New Order Placed",
+                "Order #" + savedOrder.getId()
+                        + " has been placed successfully.",
+                "ORDER_PLACED"
+        );
+
+        // NOTIFY ADMINS
+        notifyAdminsAboutOrder(savedOrder);
 
         return convertToResponse(savedOrder);
     }
@@ -261,6 +326,14 @@ public class OrderService {
         order.setOrderStatus("CANCELLED");
 
         Order savedOrder = orderRepository.save(order);
+
+        notifyOrderParties(
+                savedOrder,
+                "Order Cancelled",
+                "Order #" + savedOrder.getId()
+                        + " has been cancelled.",
+                "ORDER_CANCELLED"
+        );
 
         return convertToResponse(savedOrder);
     }
@@ -327,6 +400,14 @@ public class OrderService {
         order.setOrderStatus(newStatus);
 
         Order savedOrder = orderRepository.save(order);
+
+        notifyOrderParties(
+                savedOrder,
+                "Order Status Updated",
+                "Order #" + savedOrder.getId()
+                        + " status is now " + newStatus + ".",
+                "ORDER_STATUS"
+        );
 
         return convertToResponse(savedOrder);
     }

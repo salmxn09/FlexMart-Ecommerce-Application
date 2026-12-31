@@ -7,9 +7,11 @@ import com.flexmart.dto.SellerRequest;
 import com.flexmart.entity.Role;
 import com.flexmart.entity.User;
 import com.flexmart.entity.SellerProfile;
+import com.flexmart.entity.Notification;
 import com.flexmart.repository.UserRepository;
 import com.flexmart.repository.RoleRepository;
 import com.flexmart.repository.SellerProfileRepository;
+import com.flexmart.repository.NotificationRepository;
 
 @Service
 public class SellerService {
@@ -18,17 +20,20 @@ public class SellerService {
     private final RoleRepository roleRepository;
     private final SellerProfileRepository sellerProfileRepository;
     private final PasswordEncoder passwordEncoder;
+    private final NotificationRepository notificationRepository;
 
     public SellerService(
             UserRepository userRepository,
             RoleRepository roleRepository,
             SellerProfileRepository sellerProfileRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            NotificationRepository notificationRepository) {
 
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.sellerProfileRepository = sellerProfileRepository;
         this.passwordEncoder = passwordEncoder;
+        this.notificationRepository = notificationRepository;
     }
 
     public SellerProfile registerSeller(SellerRequest request) {
@@ -59,9 +64,39 @@ public class SellerService {
         profile.setDescription(request.getDescription());
         profile.setStatus("PENDING");
 
-        return sellerProfileRepository.save(profile);
+        SellerProfile savedProfile = sellerProfileRepository.save(profile);
+
+        // Notify all admins about new seller registration
+        notifyAdmins(
+                "New Seller Registration",
+                "A new seller has registered: "
+                        + savedUser.getName()
+                        + " | Store: " + savedProfile.getStoreName()
+                        + " | Status: PENDING"
+        );
+
+        return savedProfile;
     }
- // Get approved seller by logged-in user's email
+
+    private void notifyAdmins(String title, String message) {
+
+        userRepository.findAll().stream()
+                .filter(admin -> admin.getRoles().stream()
+                        .anyMatch(role ->
+                                "ADMIN".equals(role.getRoleName())))
+                .forEach(admin -> {
+
+                    Notification notification = new Notification();
+                    notification.setUser(admin);
+                    notification.setTitle(title);
+                    notification.setMessage(message);
+                    notification.setType("ADMIN_ALERT");
+
+                    notificationRepository.save(notification);
+                });
+    }
+
+    // Get approved seller by logged-in user's email
     public SellerProfile getApprovedSellerProfile(String email) {
 
         User user = userRepository.findByEmail(email)

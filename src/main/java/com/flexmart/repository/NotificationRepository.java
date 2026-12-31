@@ -1,13 +1,23 @@
 package com.flexmart.repository;
 
 import java.util.List;
+import java.util.Optional;
+
 import org.springframework.data.jpa.repository.JpaRepository;
+
 import com.flexmart.entity.Notification;
 
-public interface NotificationRepository
-        extends JpaRepository<Notification, Long> {
+public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
     List<Notification> findByUserIdOrderByCreatedAtDesc(Long userId);
 
-    List<Notification> findByUserIdAndReadStatusFalse(Long userId);
+    List<Notification> findByUserIdAndIsReadFalseOrderByCreatedAtDesc(Long userId);
+
+    Optional<Notification> findByIdAndUserId(Long id, Long userId);
+
+    long countByUserIdAndIsReadFalse(Long userId);
+
+    void deleteByIdAndUserId(Long id, Long userId);
+
+    void deleteByUserId(Long userId);
 }

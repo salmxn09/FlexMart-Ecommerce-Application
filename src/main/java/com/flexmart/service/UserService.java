@@ -13,6 +13,8 @@ import com.flexmart.entity.User;
 import com.flexmart.repository.RoleRepository;
 import com.flexmart.repository.UserRepository;
 import com.flexmart.dto.*;
+import com.flexmart.repository.NotificationRepository;
+import com.flexmart.entity.Notification;
 
 @Service
 public class UserService {
@@ -21,17 +23,20 @@ public class UserService {
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final NotificationRepository notificationRepository;
 
     public UserService(
             UserRepository userRepository,
             RoleRepository roleRepository,
             PasswordEncoder passwordEncoder,
-            JwtService jwtService) {
+            JwtService jwtService,
+            NotificationRepository notificationRepository) {
 
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.notificationRepository = notificationRepository;
     }
 
     public String registerCustomer(RegisterRequest request) {
@@ -55,10 +60,37 @@ public class UserService {
         user.setActive(true);
         user.setRoles(Set.of(customerRole));
 
-        userRepository.save(user);
+        User savedUser = userRepository.save(user);
+
+        // Notify all admins about new customer registration
+        notifyAdmins(
+                "New Customer Registered",
+                "A new customer has registered: "
+                        + savedUser.getName()
+                        + " (" + savedUser.getEmail() + ")"
+        );
 
         return "Customer registered successfully!";
     }
+
+    private void notifyAdmins(String title, String message) {
+
+        userRepository.findAll().stream()
+                .filter(admin -> admin.getRoles().stream()
+                        .anyMatch(role ->
+                                "ADMIN".equals(role.getRoleName())))
+                .forEach(admin -> {
+
+                    Notification notification = new Notification();
+                    notification.setUser(admin);
+                    notification.setTitle(title);
+                    notification.setMessage(message);
+                    notification.setType("ADMIN_ALERT");
+
+                    notificationRepository.save(notification);
+                });
+    }
+
     public AuthResponse loginUser(LoginRequest request) {
 
         User user = userRepository.findByEmail(request.getEmail())
